@@ -764,7 +764,7 @@ Hooks let you intercept Claude's tool calls with custom scripts, with exit code 
 |---|---|
 | `PreToolUse` | Before every tool call |
 | `PostToolUse` | After every tool call completes |
-| `SessionStart` | When a session starts (source: `resume` or `fork`) |
+| `SessionStart` | When a session starts (source: `startup`, `resume`, `clear`, `compact` or `fork`) |
 | `DirectoryAdded` | After `/add-dir` registers a new working directory |
 
 ### Example: Block dangerous `rm -rf` commands
@@ -836,6 +836,74 @@ export CLAUDE_MEMORY_STORES=/shared/team-memory/CLAUDE.md
 @.claude/team-standards.md
 @docs/api-conventions.md
 ```
+
+---
+
+## Pick Up Where You Left Off
+
+How to see, when you open a repo again, what the last session was about.
+
+| Option | What you get | Setup |
+|---|---|---|
+| `claude --continue` (`-c`) or `claude --resume` (`-r`) | The earlier conversation reloaded, not a summary | None |
+| Ask "where did we leave off?" | A recap from saved memory, `git log` and open PRs | None, but only as good as what was saved |
+| Handoff note + `SessionStart` hook | A short "last time" note loaded into every new session | A note, a script and a hook entry |
+
+### Handoff note + `SessionStart` hook
+
+> **Status:** the script was run by hand on macOS. The hook has **not** been tested inside Claude Code, and the script has not been tested on Linux.
+
+**1. The note**, `.claude/handoff.local.md`. Ask Claude to update it when you say "wrap up" or after a milestone:
+
+```markdown
+Done: <what was finished>
+Open: <PRs, branches, failing checks>
+Next: <the next step>
+Waiting on me: <decisions>
+Careful: <what not to do>
+```
+
+**2. The script**, `.claude/show-handoff.sh` (make it executable with `chmod +x`):
+
+```sh
+#!/bin/sh
+cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+note=.claude/handoff.local.md
+[ -f "$note" ] || exit 0
+echo "Handoff note from the last session (last updated $(date -r "$note" '+%Y-%m-%d %H:%M')). Current branch: $(git branch --show-current)."
+echo "Start your first reply with a short recap of it."
+cat "$note"
+```
+
+**3. The hook**, in `.claude/settings.local.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "startup",
+      "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/show-handoff.sh" }]
+    }]
+  }
+}
+```
+
+**4. Keep it personal.** Exclude the files without touching the shared `.gitignore`:
+
+```bash
+printf '%s\n' .claude/handoff.local.md .claude/show-handoff.sh .claude/settings.local.json >> .git/info/exclude
+```
+
+### What to expect
+
+- A `SessionStart` hook's plain-text output goes into **Claude's context**. Do not count on it appearing in your terminal.
+- There is a `systemMessage` field for messages to the user. Whether it shows at session start is not confirmed here.
+- A hook cannot make Claude speak first. The recap arrives with the first reply.
+- A `SessionEnd` hook can't show output and has a short time budget, so it is a poor place to write a summary.
+- An old note misleads. The date in the script's output makes staleness visible.
+- Keep secrets out of the note.
+
+Source: [Claude Code hooks reference](https://code.claude.com/docs/en/hooks).
 
 ---
 
@@ -944,4 +1012,4 @@ SHELL ESCAPE                   CONTEXT TIPS
 
 ---
 
-*Last updated: 2026-08-03*
+*Last updated: 2026-12-05*
